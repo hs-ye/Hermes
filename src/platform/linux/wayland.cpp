@@ -205,9 +205,14 @@ namespace wl {
 
     struct output_head_t {
       zwlr_output_head_v1 *proxy {nullptr};
+      // COSMIC extension object for this head. Null when the compositor does not
+      // implement cosmic-output-management.
+      zcosmic_output_head_v1 *cosmic_ext {nullptr};
       std::string name;
       std::string description;
       bool enabled {false};
+      // True when this head is what Xwayland advertises as primary via randr.
+      bool xwayland_primary {false};
       output_mode_t *current_mode {nullptr};
       int x {0};
       int y {0};
@@ -230,9 +235,16 @@ namespace wl {
     std::map<std::string, saved_output_t> saved_output_layout;
     bool saved_output_layout_available {false};
 
+    // Xwayland primary as it was before the virtual display was activated, so it
+    // can be handed back on disconnect.
+    std::string saved_xwayland_primary;
+    bool saved_xwayland_primary_available {false};
+
     struct output_control_t {
       display_t display;
       zwlr_output_manager_v1 *manager {nullptr};
+      // Optional COSMIC extension; carries the Xwayland primary request.
+      zcosmic_output_manager_v1 *cosmic_manager {nullptr};
       std::vector<std::unique_ptr<output_head_t>> heads;
       uint32_t serial {0};
       bool ready {false};
@@ -246,12 +258,18 @@ namespace wl {
               zwlr_output_mode_v1_destroy(mode->proxy);
             }
           }
+          if (head->cosmic_ext) {
+            zcosmic_output_head_v1_destroy(head->cosmic_ext);
+          }
           if (head->proxy) {
             zwlr_output_head_v1_destroy(head->proxy);
           }
         }
         if (manager && !manager_finished) {
           zwlr_output_manager_v1_destroy(manager);
+        }
+        if (cosmic_manager) {
+          zcosmic_output_manager_v1_destroy(cosmic_manager);
         }
       }
 
@@ -269,6 +287,15 @@ namespace wl {
                 wl_registry_bind(registry, id, &zwlr_output_manager_v1_interface, bind_version)
               );
               zwlr_output_manager_v1_add_listener(control->manager, &manager_listener, control);
+            } else if (std::strcmp(interface, zcosmic_output_manager_v1_interface.name) == 0) {
+              // Optional: only COSMIC exposes this, and only version 3 has the
+              // Xwayland primary request.
+              if (version < 3) {
+                return;
+              }
+              control->cosmic_manager = static_cast<zcosmic_output_manager_v1 *>(
+                wl_registry_bind(registry, id, &zcosmic_output_manager_v1_interface, 3)
+              );
             }
           },
           .global_remove = [](void *, wl_registry *, uint32_t) {},
@@ -284,6 +311,22 @@ namespace wl {
           return false;
         }
         display.roundtrip();
+        if (cosmic_manager) {
+          // The primary flag is an extension property: it is only delivered to
+          // the extension object, so ask for one per head and pick the events up
+          // in a second roundtrip.
+          bool created = false;
+          for (auto &head : heads) {
+            if (head->proxy && !head->cosmic_ext) {
+              head->cosmic_ext = zcosmic_output_manager_v1_get_head(cosmic_manager, head->proxy);
+              zcosmic_output_head_v1_add_listener(head->cosmic_ext, &cosmic_head_listener, head.get());
+              created = true;
+            }
+          }
+          if (created) {
+            display.roundtrip();
+          }
+        }
         // A complete layout can legitimately be empty while the compositor is
         // waiting for a newly hotplugged DRM connector to appear.
         return ready && !manager_finished;
@@ -294,6 +337,63 @@ namespace wl {
           return head->name == name;
         });
         return it == heads.end() ? nullptr : it->get();
+      }
+
+      /**
+       * @brief Remember which head Xwayland currently advertises as primary.
+       *
+       * Called before the virtual display is activated so the previous choice can
+       * be handed back when the client disconnects. Compositors without the COSMIC
+       * extension have no primary concept and are left alone.
+       */
+      void remember_xwayland_primary() {
+        if (!cosmic_manager || saved_xwayland_primary_available) {
+          return;
+        }
+        saved_xwayland_primary.clear();
+        for (const auto &head : heads) {
+          if (head->xwayland_primary) {
+            saved_xwayland_primary = head->name;
+            break;
+          }
+        }
+        saved_xwayland_primary_available = true;
+      }
+
+      /**
+       * @brief Make @p head what Xwayland advertises as primary via randr.
+       *
+       * X11 clients - including Proton games - enumerate monitors through XRandR
+       * and prefer the primary one, so this steers them towards the virtual
+       * output. The compositor ignores a disabled head, which is why this runs
+       * after the configuration has been applied.
+       *
+       * @return true when the request was sent.
+       */
+      bool set_xwayland_primary(output_head_t &head) {
+        if (!cosmic_manager || !head.cosmic_ext) {
+          return false;
+        }
+        zcosmic_output_manager_v1_set_xwayland_primary(cosmic_manager, head.cosmic_ext);
+        display.roundtrip();
+        return true;
+      }
+
+      /**
+       * @brief Hand the primary flag back to the output that had it before.
+       */
+      void restore_xwayland_primary() {
+        if (!cosmic_manager || !saved_xwayland_primary_available) {
+          return;
+        }
+        output_head_t *target = nullptr;
+        if (!saved_xwayland_primary.empty()) {
+          target = find_head(saved_xwayland_primary);
+        }
+        zcosmic_output_manager_v1_set_xwayland_primary(cosmic_manager, target ? target->cosmic_ext : nullptr);
+        display.roundtrip();
+        saved_xwayland_primary.clear();
+        saved_xwayland_primary_available = false;
       }
 
       static void mode_size(void *data, zwlr_output_mode_v1 *, int32_t width, int32_t height) {
@@ -389,6 +489,23 @@ namespace wl {
       static void configuration_cancelled(void *data, zwlr_output_configuration_v1 *) {
         static_cast<output_control_t *>(data)->apply_result = -1;
       }
+
+      static void cosmic_head_scale_1000(void *, zcosmic_output_head_v1 *, int32_t) {}
+      static void cosmic_head_mirroring(void *, zcosmic_output_head_v1 *, const char *) {}
+      static void cosmic_head_adaptive_sync_available(void *, zcosmic_output_head_v1 *, uint32_t) {}
+      static void cosmic_head_adaptive_sync_ext(void *, zcosmic_output_head_v1 *, uint32_t) {}
+
+      static void cosmic_head_xwayland_primary(void *data, zcosmic_output_head_v1 *, uint32_t primary) {
+        static_cast<output_head_t *>(data)->xwayland_primary = primary != 0;
+      }
+
+      static inline const zcosmic_output_head_v1_listener cosmic_head_listener {
+        .scale_1000 = cosmic_head_scale_1000,
+        .mirroring = cosmic_head_mirroring,
+        .adaptive_sync_available = cosmic_head_adaptive_sync_available,
+        .adaptive_sync_ext = cosmic_head_adaptive_sync_ext,
+        .xwayland_primary = cosmic_head_xwayland_primary,
+      };
 
       static inline const zwlr_output_mode_v1_listener mode_listener {
         .size = mode_size,
@@ -1816,13 +1933,20 @@ namespace wl {
         }
       }
 
-      const bool applied = apply_configuration(control, *virtual_head, width, height, refresh_rate, exclusive, false);
+      // Remember the pre-session primary before this activation changes it.
+    control.remember_xwayland_primary();
+
+    const bool applied = apply_configuration(control, *virtual_head, width, height, refresh_rate, exclusive, false);
       if (applied && exclusive) {
         saved_output_layout = std::move(previous_layout);
         saved_output_layout_available = true;
       }
       if (!applied) {
         BOOST_LOG(warning) << "Wayland compositor rejected the virtual output layout for "sv << output_name;
+      } else {
+        // X11 clients pick the primary monitor, so make the virtual output the primary
+        // one now that it is enabled. Compositors without the extension ignore this.
+        control.set_xwayland_primary(*virtual_head);
       }
       return applied;
     }
@@ -1846,6 +1970,7 @@ namespace wl {
     if (restored) {
       saved_output_layout.clear();
       saved_output_layout_available = false;
+      control.restore_xwayland_primary();
       BOOST_LOG(info) << "Restored Wayland physical output layout."sv;
     } else {
       BOOST_LOG(warning) << "Wayland compositor rejected restoration of the physical output layout."sv;

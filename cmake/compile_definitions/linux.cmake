@@ -246,6 +246,11 @@ if(WAYLAND_FOUND)
     GEN_WAYLAND("${WAYLAND_PROTOCOLS_DIR}" "staging/ext-image-copy-capture" ext-image-copy-capture-v1)
     GEN_WAYLAND("${CMAKE_SOURCE_DIR}/third-party/wlr-protocols" "unstable" wlr-screencopy-unstable-v1)
     GEN_WAYLAND("${CMAKE_SOURCE_DIR}/third-party/wlr-protocols" "unstable" wlr-output-management-unstable-v1)
+      # COSMIC's extension over wlr-output-management, carrying the Xwayland
+      # primary request: X11 clients (Proton games included) pick the primary
+      # monitor, so this is what steers them onto the virtual output. Vendored
+      # because cosmic-protocols is not packaged in the distros Hermes targets.
+      GEN_WAYLAND("${CMAKE_SOURCE_DIR}/third-party/cosmic-protocols" "unstable" cosmic-output-management-unstable-v1)
 
     include_directories(
             SYSTEM

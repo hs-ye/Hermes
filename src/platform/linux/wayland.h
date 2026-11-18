@@ -15,6 +15,7 @@
   #include <ext-image-copy-capture-v1.h>
   #include <linux-dmabuf-unstable-v1.h>
   #include <wlr-output-management-unstable-v1.h>
+#include <cosmic-output-management-unstable-v1.h>
   #include <wlr-screencopy-unstable-v1.h>
   #include <xdg-output-unstable-v1.h>
 #endif
