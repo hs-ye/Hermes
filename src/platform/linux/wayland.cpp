@@ -453,6 +453,13 @@ namespace wl {
 
       bool valid = true;
       int right_edge = 0;
+      // The virtual output is placed against the right edge of the last enabled
+      // physical output. Its vertical origin has to follow that output's own y:
+      // positions are logical and the physical display is not necessarily at
+      // y=0 (a stored layout may have left it below another output). Placing the
+      // virtual head at y=0 in that case touches the physical output at a single
+      // corner, which the pointer cannot cross.
+      int reference_y = 0;
       for (const auto &head : control.heads) {
         if (head->enabled && head->current_mode && head.get() != &virtual_head) {
           // Positions are logical, so the edge has to be logical too. Adding
@@ -461,7 +468,11 @@ namespace wl {
           int logical_width = 0;
           int logical_height = 0;
           logical_size(head->current_mode->width, head->current_mode->height, head->transform, head->scale, logical_width, logical_height);
-          right_edge = std::max(right_edge, head->x + logical_width);
+          const int edge = head->x + logical_width;
+          if (edge >= right_edge) {
+            right_edge = edge;
+            reference_y = head->y;
+          }
         }
       }
 
@@ -489,7 +500,7 @@ namespace wl {
           mode = matching_mode(*head, width, height, refresh_rate);
           custom_mode = mode == nullptr;
           x = exclusive ? 0 : right_edge;
-          y = 0;
+          y = exclusive ? 0 : reference_y;
           transform = WL_OUTPUT_TRANSFORM_NORMAL;
           scale = wl_fixed_from_int(1);
         } else if (exclusive) {
