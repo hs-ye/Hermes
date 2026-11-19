@@ -218,9 +218,11 @@ namespace input {
       // One shot, per client session: move the pointer onto the virtual output so an app
       // launched after connecting lands there. Relative motion is required - the
       // compositor maps absolute events into the active output only.
-      if (platf::pointer_warp::take()) {
-        platf::move_mouse(*platform_input, 20000, 0);
-        BOOST_LOG(info) << "Moved the pointer onto the virtual display"sv;
+      int warp_dx = 0;
+      int warp_dy = 0;
+      if (platf::pointer_warp::take(warp_dx, warp_dy)) {
+        platf::move_mouse(*platform_input, warp_dx, warp_dy);
+        BOOST_LOG(info) << "Nudged the pointer towards the virtual display ("sv << warp_dx << ", "sv << warp_dy << ")"sv;
       }
 #endif
       gamepads.reserve(MAX_GAMEPADS);

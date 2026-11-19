@@ -1950,9 +1950,57 @@ namespace wl {
         control.set_xwayland_primary(*virtual_head);
 
         // A fullscreen window is placed on the output that holds the cursor, so nudge
-        // the pointer onto the virtual output. Consumed once per client session by
-        // input_t's constructor.
-        platf::pointer_warp::request();
+        // the pointer towards the virtual output. The direction is derived from the
+        // applied layout, because the virtual head may sit on any side of the
+        // reference output. Consumed once per client session by input_t's constructor.
+        if (control.collect()) {
+          struct rect_t {
+            int x, y, w, h;
+          };
+          auto rect_of = [](const output_head_t &head) {
+            int w = 0;
+            int h = 0;
+            logical_size(head.current_mode->width, head.current_mode->height, head.transform, head.scale, w, h);
+            return rect_t {head.x, head.y, w, h};
+          };
+
+          const auto *virtual_applied = control.find_head(output_name);
+          const output_head_t *reference = nullptr;
+          for (const auto &head : control.heads) {
+            if (!head->enabled || !head->current_mode || head.get() == virtual_applied) {
+              continue;
+            }
+            if (!reference) {
+              reference = head.get();
+              continue;
+            }
+            const auto candidate = rect_of(*head);
+            const auto incumbent = rect_of(*reference);
+            if (candidate.w * candidate.h > incumbent.w * incumbent.h) {
+              reference = head.get();
+            }
+          }
+
+          if (virtual_applied && virtual_applied->current_mode && reference) {
+            const auto v = rect_of(*virtual_applied);
+            const auto r = rect_of(*reference);
+            // Larger than any desktop, so the compositor clamps at the far edge.
+            constexpr int nudge = 20000;
+            if (v.x >= r.x + r.w) {
+              platf::pointer_warp::request(nudge, 0);
+            }
+            else if (v.x + v.w <= r.x) {
+              platf::pointer_warp::request(-nudge, 0);
+            }
+            else if (v.y >= r.y + r.h) {
+              platf::pointer_warp::request(0, nudge);
+            }
+            else if (v.y + v.h <= r.y) {
+              platf::pointer_warp::request(0, -nudge);
+            }
+            // Otherwise the rectangles overlap or mirror: the pointer is already on it.
+          }
+        }
       }
       return applied;
     }
