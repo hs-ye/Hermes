@@ -26,6 +26,10 @@ extern "C" {
 #include "input.h"
 #include "logging.h"
 #include "platform/common.h"
+
+#ifdef __linux__
+#include "platform/linux/pointer_warp.h"
+#endif
 #include "thread_pool.h"
 #include "utility.h"
 
@@ -210,6 +214,15 @@ namespace input {
         touch_port {{0, 0, 0, 0}, 0, 0, {0, 0, 0, 0}, 0, 0, 1.0f},
         accumulated_vscroll_delta {},
         accumulated_hscroll_delta {} {
+#ifdef __linux__
+      // One shot, per client session: move the pointer onto the virtual output so an app
+      // launched after connecting lands there. Relative motion is required - the
+      // compositor maps absolute events into the active output only.
+      if (platf::pointer_warp::take()) {
+        platf::move_mouse(*platform_input, 20000, 0);
+        BOOST_LOG(info) << "Moved the pointer onto the virtual display"sv;
+      }
+#endif
       gamepads.reserve(MAX_GAMEPADS);
       for (size_t index = 0; index < MAX_GAMEPADS; ++index) {
         gamepads.emplace_back(platform_input);

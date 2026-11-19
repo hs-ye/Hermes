@@ -33,6 +33,7 @@
 
 // local includes
 #include "graphics.h"
+#include "src/platform/linux/pointer_warp.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -1947,6 +1948,11 @@ namespace wl {
         // X11 clients pick the primary monitor, so make the virtual output the primary
         // one now that it is enabled. Compositors without the extension ignore this.
         control.set_xwayland_primary(*virtual_head);
+
+        // A fullscreen window is placed on the output that holds the cursor, so nudge
+        // the pointer onto the virtual output. Consumed once per client session by
+        // input_t's constructor.
+        platf::pointer_warp::request();
       }
       return applied;
     }

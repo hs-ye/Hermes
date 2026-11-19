@@ -27,9 +27,18 @@ COSMIC's only primary concept is `xwayland_primary`, requested through
 The extension is bound when present, the previous primary is remembered, the virtual head is given
 the flag once its configuration is applied, and the flag is handed back on disconnect.
 
-## 3. Put the pointer inside the virtual output — TODO
+## 3. Put the pointer inside the virtual output — REJECTED (kept for the analysis)
 
-### Why it is required
+**Decision (2026-11-19): not doing this.** Moving the user's pointer as a side effect of connecting
+a client is implicit behaviour. COSMIC's model is that the user decides where windows go, and
+`active_output` following the cursor is part of that model — overriding it from the streaming host
+is an anti-pattern that would not survive upstream review. The intended usage is simpler: the
+virtual display is just another screen under COSMIC, and the user places windows on it.
+
+This section is kept because the mechanism below explains observed behaviour and still matters for
+understanding where windows land.
+
+### The mechanism
 
 Placement is decided by the cursor, not by the randr primary. In cosmic-comp:
 
@@ -43,8 +52,10 @@ Placement is decided by the cursor, not by the randr primary. In cosmic-comp:
 
 So a game launched while the pointer sits on the physical display lands there, regardless of the
 primary flag. Confirmed by experiment: the game follows the cursor, not the terminal that started it.
+With H-006 fixed the two displays share a full edge, so moving the pointer across is a single
+gesture and this needs no automation.
 
-### Where it goes
+### Previous design sketch (not implemented)
 
 Inside `configure_virtual_output()` in `src/platform/linux/wayland.cpp`, immediately after
 `set_xwayland_primary(*virtual_head)`, where the applied layout and the head geometry are both in
